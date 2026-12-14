@@ -259,6 +259,13 @@
         </form>
         </details>
         <div id="authMsg" class="msg" hidden></div>
+        <form id="codeForm" novalidate hidden style="margin-top:14px">
+          <div class="field">
+            <label for="code">Or type the code from the email</label>
+            <input type="text" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456" style="letter-spacing:.25em;font-size:18px;text-align:center">
+          </div>
+          <button class="btn" id="codeBtn">Sign in with code</button>
+        </form>
         <div class="demo-note">By signing in, you agree to the <a href="#" data-open-rules>community rules</a>.</div>
         <div class="demo-note" id="demoNote" hidden>Demo mode: nothing is saved. "Continue with Google" signs you in as a sample student.</div>
       </div>
@@ -511,6 +518,8 @@ function demoApi(){
     async session(){ return user; },
     onAuth(f){ cb = f; },
     async signIn(email){ user = { id:"u-"+email.toLowerCase(), email:email.toLowerCase() }; cb(user); return { instant:true }; },
+    async verifyCode(email){ return this.signIn(email); },
+    async verifyLink(){},
     async signInGoogle(){ return this.signIn("student@" + CONFIG.ALLOWED_DOMAIN); },
     async signOut(){ user = null; cb(null); },
     async list(){ return rows.slice().sort((a,b)=>b.created_at.localeCompare(a.created_at)); },
@@ -534,6 +543,14 @@ function supaApi(){
         redirectTo: location.origin + location.pathname,
         queryParams: { hd: CONFIG.ALLOWED_DOMAIN, prompt: "select_account" }
       }});
+      if (error) throw error;
+    },
+    async verifyCode(email, token){
+      const { error } = await sb.auth.verifyOtp({ email, token, type:"email" });
+      if (error) throw error;
+    },
+    async verifyLink(token_hash, type){
+      const { error } = await sb.auth.verifyOtp({ token_hash, type: type || "email" });
       if (error) throw error;
     },
     async signIn(email){
@@ -847,10 +864,23 @@ function wire(){
     btn.disabled = true; btn.textContent = "Sending…";
     try {
       const r = await api.signIn(email);
-      if (r.sent) msg.innerHTML = `We sent a sign-in link to <strong>${esc(email)}</strong>. It should arrive within a minute.<br><span style="font-size:13px;color:var(--muted)">Don't see it? Check your <strong>spam or junk folder</strong> and mark it "Not spam" so future links reach your inbox.</span>`;
+      if (r.sent){
+        msg.innerHTML = `We emailed <strong>${esc(email)}</strong> a sign-in button and a code. It should arrive within a minute.<br><span style="font-size:13px;color:var(--muted)">Don't see it? Check your <strong>spam or junk folder</strong> and mark it "Not spam."</span>`;
+        $("#codeForm").hidden = false; $("#codeForm").dataset.email = email; $("#code").focus();
+      }
       else msg.hidden = true;
     } catch(err){ msg.classList.add("err"); msg.textContent = err.message || "Something went wrong. Try again."; }
     btn.disabled = false; btn.textContent = "Send sign-in link";
+  };
+
+  $("#codeForm").onsubmit = async e => {
+    e.preventDefault();
+    const token = $("#code").value.replace(/\D/g, ""), msg = $("#authMsg"), btn = $("#codeBtn");
+    if (token.length < 6){ msg.hidden = false; msg.className = "msg err"; msg.textContent = "Enter the code from the email."; return; }
+    btn.disabled = true; btn.textContent = "Checking…";
+    try { await api.verifyCode($("#codeForm").dataset.email, token); $("#codeForm").hidden = true; msg.hidden = true; }
+    catch(err){ msg.hidden = false; msg.className = "msg err"; msg.textContent = /expired|invalid/i.test(err.message||"") ? "That code didn't work or has expired. Request a new one." : (err.message || "Couldn't verify the code."); }
+    btn.disabled = false; btn.textContent = "Sign in with code";
   };
 
   $("#drop").onclick = () => { if (pending.length < 4) $("#files").click(); };
@@ -922,11 +952,17 @@ function showReturnedAuthError(){
 (async function start(){
   applyBrand();
   showReturnedAuthError();
+  const linkParams = new URLSearchParams(location.search);
   wire();
   if (DEMO) { api = demoApi(); $("#demoNote").hidden = false; }
   else {
     try { await loadScript("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"); api = supaApi(); }
     catch { document.body.insertAdjacentHTML("afterbegin", '<div class="msg err" style="margin:12px">Couldn\'t load the backend library. Check your connection.</div>'); return; }
+  }
+  if (linkParams.get("token_hash")){
+    try { await api.verifyLink(linkParams.get("token_hash"), linkParams.get("type")); }
+    catch(err){ const msg = $("#authMsg"); msg.hidden = false; msg.className = "msg err"; msg.textContent = "That sign-in link has expired or was already used. Request a new one below."; }
+    history.replaceState(null, "", location.pathname);
   }
   api.onAuth(async u => {
     if (u && !isUnion(u.email)) { await api.signOut(); return; } // belt and braces: server also enforces
