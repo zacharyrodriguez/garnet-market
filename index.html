@@ -4,6 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Garnet Market</title>
+<meta name="description" content="Buy, sell and give away dorm stuff with other Union students. @union.edu accounts only, no fees.">
+<meta name="theme-color" content="#7a1f2b">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%237a1f2b'/%3E%3Ctext x='32' y='45' font-family='Georgia,serif' font-size='40' font-weight='700' fill='%23fff' text-anchor='middle'%3EG%3C/text%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="icon.png">
+<!-- Link previews (GroupMe, iMessage, Slack, etc.) -->
+<meta property="og:type" content="website">
+<meta property="og:title" content="Garnet Market: the campus marketplace, just for Union">
+<meta property="og:description" content="Buy, sell and give away dorm stuff with other Union students. @union.edu only, no fees.">
+<meta property="og:url" content="https://garnetmarket.app/">
+<meta property="og:image" content="https://garnetmarket.app/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <style>
   :root{
     --garnet:#7a1f2b; --garnet-2:#94293a; --ink:#1d1a1b; --muted:#6f6668;
@@ -82,8 +95,8 @@
   .count{color:var(--muted);font-size:14px}
 
   /* grid */
-  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:26px 20px}
-  .card{cursor:pointer}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));gap:26px 20px}
+  .card{cursor:pointer;min-width:0}
   .ph{aspect-ratio:4/3;background:var(--soft);border-radius:var(--r);overflow:hidden;position:relative}
   .ph img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .35s ease}
   .card:hover .ph img{transform:scale(1.03)}
@@ -183,7 +196,15 @@
     .bar{flex-wrap:wrap;gap:8px}
     nav{order:3;width:100%}
     .logo{font-size:19px}
-    .grid{grid-template-columns:repeat(2,1fr);gap:20px 12px}
+    .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 12px}
+    .bar{padding:10px 16px}
+    .logo{gap:8px}
+    .logo .name b{font-size:18px}
+    .mark{width:28px;height:28px}
+    #userArea{gap:2px!important}
+    #userArea .btn.quiet{font-size:13px;padding:8px 6px}
+    #sellBtn{padding:8px 14px}
+    main{padding:20px 16px 70px}
     .toolbar select{display:none}
   }
 </style>
@@ -446,6 +467,13 @@ function ago(ts){
   return new Date(ts).toLocaleDateString(undefined,{month:"short",day:"numeric"});
 }
 function toast(t){ const el=$("#toast"); el.textContent=t; el.classList.add("show"); clearTimeout(toast._t); toast._t=setTimeout(()=>el.classList.remove("show"),2400); }
+// Small grid image for photos stored in Supabase (falls back to the full photo if no thumbnail exists).
+function thumbImg(url){
+  const t = /\/storage\/v1\/object\/public\/.+\.jpg$/.test(url) ? url.replace(/\.jpg$/, "_t.jpg") : url;
+  return t === url
+    ? `<img src="${esc(url)}" alt="" loading="lazy" decoding="async">`
+    : `<img src="${esc(t)}" alt="" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='${esc(url)}'">`;
+}
 function placeholder(cat){ const [bg,g] = CAT_STYLE[cat] || CAT_STYLE.Other; return `<div class="placeholder serif" style="background:${bg}">${g}</div>`; }
 async function resize(file, max=1400){
   const img = await createImageBitmap(file);
@@ -536,10 +564,13 @@ function supaApi(){
       const { data:{ user } } = await sb.auth.getUser();
       const photos = [];
       for (const b of blobs){
-        const path = `${user.id}/${crypto.randomUUID()}.jpg`;
-        const { error } = await bucket().upload(path, b, { contentType:"image/jpeg" });
+        const base = `${user.id}/${crypto.randomUUID()}`;
+        const thumb = await resize(b, 480);
+        const opts = { contentType:"image/jpeg", cacheControl:"31536000" };   // file names never change, so browsers can cache for a year
+        const { error } = await bucket().upload(`${base}.jpg`, b, opts);
         if (error) throw error;
-        photos.push(bucket().getPublicUrl(path).data.publicUrl);
+        await bucket().upload(`${base}_t.jpg`, thumb, opts);                     // small version for the grid; full photo is the fallback
+        photos.push(bucket().getPublicUrl(`${base}.jpg`).data.publicUrl);
       }
       const { data, error } = await sb.from("listings").insert({ ...item, photos }).select().single();
       if (error) throw error; return data;
@@ -552,7 +583,8 @@ function supaApi(){
       const row = state.listings.find(l=>l.id===id);
       const { error } = await sb.from("listings").delete().eq("id", id);
       if (error) throw error;
-      const paths = (row?.photos||[]).map(u => u.split(`/${CONFIG.PHOTO_BUCKET}/`)[1]).filter(Boolean);
+      const paths = (row?.photos||[]).map(u => u.split(`/${CONFIG.PHOTO_BUCKET}/`)[1]).filter(Boolean)
+        .flatMap(p => [p, p.replace(/\.jpg$/, "_t.jpg")]);
       if (paths.length) await bucket().remove(paths);
     }
   };
@@ -601,7 +633,7 @@ function render(){
   $("#count").textContent = xs.length ? `${xs.length} item${xs.length>1?"s":""}` : "";
   $("#grid").innerHTML = xs.map(l => `
     <article class="card" data-id="${esc(l.id)}">
-      <div class="ph">${l.photos?.[0] ? `<img src="${esc(l.photos[0])}" alt="" loading="lazy">` : placeholder(l.category)}${l.status==="sold"?'<span class="badge">Sold</span>':l.status==="removed"?'<span class="badge" style="background:#8a1c1c">Removed</span>':""}</div>
+      <div class="ph">${l.photos?.[0] ? thumbImg(l.photos[0]) : placeholder(l.category)}${l.status==="sold"?'<span class="badge">Sold</span>':l.status==="removed"?'<span class="badge" style="background:#8a1c1c">Removed</span>':""}</div>
       <div class="meta"><span class="price">${fmtPrice(l.price)}</span><span class="ago">${ago(l.created_at)}</span></div>
       <h3>${esc(l.title)}</h3>
       <p class="sub">${esc(l.location || "On campus")}${l.condition ? " · " + esc(l.condition) : ""}</p>
@@ -720,7 +752,7 @@ function renderReports(){
   const gs = Object.values(groups);
   $("#reportsList").innerHTML = gs.length ? gs.map(g => { const l = g.listing; return `
     <div class="rep" data-id="${esc(l.id)}">
-      <div class="ph">${l.photos?.[0] ? `<img src="${esc(l.photos[0])}" alt="">` : placeholder(l.category)}</div>
+      <div class="ph">${l.photos?.[0] ? thumbImg(l.photos[0]) : placeholder(l.category)}</div>
       <div>
         <strong>${esc(l.title)}</strong> <span class="tag">${esc(l.status)}</span>
         <div class="sub">${esc(l.seller_name)} · ${esc(l.seller_email)} · ${fmtPrice(l.price)}</div>
