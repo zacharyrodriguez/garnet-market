@@ -180,6 +180,15 @@
   .reasons label{display:flex;gap:10px;align-items:center;font-weight:500;font-size:14px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer;margin:0}
   .reasons label:has(input:checked){border-color:var(--garnet);background:#fbf4f4}
   @media (max-width:640px){ .rep{grid-template-columns:64px 1fr} .rep-act{grid-column:1/-1;flex-direction:row;flex-wrap:wrap} }
+  .fbbtn{position:fixed;right:18px;bottom:18px;z-index:15;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:9px 16px;font-weight:600;font-size:14px;cursor:pointer;box-shadow:0 6px 20px -8px rgba(60,20,25,.35)}
+  .fbbtn:hover{border-color:var(--garnet);color:var(--garnet)}
+  .chipset{display:flex;flex-wrap:wrap;gap:8px}
+  .chipset label{margin:0;font-weight:500;font-size:14px;border:1px solid var(--line);border-radius:999px;padding:7px 13px;cursor:pointer;background:#fff}
+  .chipset input{position:absolute;opacity:0;pointer-events:none}
+  .chipset label:has(input:checked){border-color:var(--garnet);background:#fbf4f4;color:var(--garnet)}
+  .stars{display:flex;gap:6px}
+  .stars button{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:#fff;font-weight:700;cursor:pointer}
+  .stars button.on{background:var(--garnet);border-color:var(--garnet);color:#fff}
   footer{max-width:1120px;margin:0 auto;padding:0 20px 30px;color:var(--muted);font-size:12px;text-align:center}
 
   @media (max-width:800px){
@@ -300,7 +309,8 @@
   </section>
 </main>
 
-<footer><span id="footText"></span> · <a href="#" data-open-rules>Rules &amp; safety</a></footer>
+<footer><span id="footText"></span> · <a href="#" data-open-rules>Rules &amp; safety</a> · <a href="#" data-open-feedback>Send feedback</a></footer>
+<button class="fbbtn" type="button" data-open-feedback>Feedback</button>
 
 <!-- Listing detail -->
 <dialog id="detailDlg"><button class="dlg-close" data-close aria-label="Close">×</button><div id="detailBody"></div></dialog>
@@ -430,6 +440,37 @@
   </div>
 </dialog>
 
+<!-- Feedback -->
+<dialog id="feedbackDlg" class="smalldlg">
+  <button class="dlg-close" data-close aria-label="Close">×</button>
+  <form class="sellform" id="feedbackForm" novalidate>
+    <h2 class="serif">Send feedback</h2>
+    <p class="hint">Tell us what's working, what's confusing, or what you'd add.</p>
+    <div class="field">
+      <label>What's it about?</label>
+      <div class="chipset">
+        <label><input type="radio" name="fbkind" value="Something's broken"> Something's broken</label>
+        <label><input type="radio" name="fbkind" value="Confusing"> Something's confusing</label>
+        <label><input type="radio" name="fbkind" value="Idea" checked> An idea</label>
+        <label><input type="radio" name="fbkind" value="Other"> Other</label>
+      </div>
+    </div>
+    <div class="field">
+      <label>How's Garnet Market working for you? <span style="font-weight:400;color:var(--muted)">(optional)</span></label>
+      <div class="stars" id="fbStars">
+        <button type="button" data-r="1" aria-label="1 out of 5">1</button><button type="button" data-r="2" aria-label="2 out of 5">2</button><button type="button" data-r="3" aria-label="3 out of 5">3</button><button type="button" data-r="4" aria-label="4 out of 5">4</button><button type="button" data-r="5" aria-label="5 out of 5">5</button>
+      </div>
+    </div>
+    <div class="field">
+      <label for="fb-msg">Your feedback</label>
+      <textarea id="fb-msg" maxlength="2000" placeholder="e.g., I couldn't find where to mark my item as sold…"></textarea>
+    </div>
+    <div id="fbMsg" class="msg err" hidden></div>
+    <div class="formfoot"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" id="fbSend">Send feedback</button></div>
+    <p class="note" id="fbNote" style="font-size:12px;color:var(--muted);margin:12px 0 0" hidden>This opens an email to <strong id="fbAddr"></strong> in Gmail with your feedback filled in. Just press Send.</p>
+  </form>
+</dialog>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -441,6 +482,8 @@ const CONFIG = {
   SUPABASE_URL: "https://cptrjmlxfiqmtobnqjgt.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_W1XICQopc6rTIRENVAm35g_BBY0_qvz",
   ALLOWED_DOMAIN: "union.edu",
+  FEEDBACK_EMAIL: "thegarnetmarket@gmail.com",
+  FEEDBACK_DIRECT: false,    // true = send feedback from the form (needs the send-feedback Edge Function); false = open a Gmail draft
   PHOTO_BUCKET: "listing-photos",
   EMAIL_LINK_SIGNIN: true,   // email sign-in links (needs working email sending in Supabase)
   GOOGLE_SIGNIN: false,
@@ -525,6 +568,7 @@ function demoApi(){
   let reports = [{ id:"r1", listing_id:"demo6", reason:"Prohibited item", details:"Pretty sure these are being resold above face value.", reporter_email:"student@union.edu", status:"open", created_at:new Date(now - 3*H).toISOString() }];
   return {
     async isAdmin(){ return true; },
+    async sendFeedback(){ await new Promise(r => setTimeout(r, 300)); },
     async report(listing_id, reason, details){
       if (reports.some(r => r.listing_id === listing_id && r.reporter_email === user.email)) throw { code:"23505" };
       reports.push({ id:"r"+Date.now(), listing_id, reason, details, reporter_email:user.email, status:"open", created_at:new Date().toISOString() });
@@ -576,6 +620,10 @@ function supaApi(){
     },
     async signOut(){ await sb.auth.signOut(); },
     async isAdmin(){ const { data, error } = await sb.rpc("is_admin"); return !error && data === true; },
+    async sendFeedback(payload){
+      const { data, error } = await sb.functions.invoke("send-feedback", { body: payload });
+      if (error || !data?.ok) throw new Error(data?.error || "Couldn't send feedback right now.");
+    },
     async report(listing_id, reason, details){
       const { error } = await sb.from("reports").insert({ listing_id, reason, details: details || null });
       if (error) throw error;
@@ -843,6 +891,53 @@ function wire(){
     const a = e.target.closest("[data-open-rules]");
     if (a){ e.preventDefault(); $("#rulesDlg").showModal(); }
   });
+  // ---- feedback ----
+  let fbRating = 0;
+  $("#fbAddr").textContent = CONFIG.FEEDBACK_EMAIL;
+  document.addEventListener("click", e => {
+    const a = e.target.closest("[data-open-feedback]");
+    if (!a) return;
+    e.preventDefault();
+    $("#feedbackForm").reset(); fbRating = 0; $("#fbMsg").hidden = true;
+    document.querySelectorAll("#fbStars button").forEach(b => b.classList.remove("on"));
+    const viaGmail = !CONFIG.FEEDBACK_DIRECT || !state.user;
+    $("#fbNote").hidden = !viaGmail;
+    $("#fbSend").textContent = viaGmail ? "Open in Gmail" : "Send feedback";
+    $("#feedbackDlg").showModal();
+  });
+  $("#fbStars").onclick = e => {
+    const b = e.target.closest("[data-r]"); if (!b) return;
+    fbRating = +b.dataset.r;
+    document.querySelectorAll("#fbStars button").forEach(x => x.classList.toggle("on", +x.dataset.r <= fbRating));
+  };
+  function feedbackGmailUrl(kind, msg, device){
+    const body = `${msg}\n\n---\nType: ${kind}\nRating: ${fbRating ? fbRating + "/5" : "not given"}\nDevice: ${device}\nSigned in as: ${state.user?.email || "not signed in"}`;
+    const params = new URLSearchParams({ view:"cm", fs:"1", to:CONFIG.FEEDBACK_EMAIL, su:`Garnet Market feedback: ${kind}`, body });
+    if (state.user?.email) params.set("authuser", state.user.email);
+    return `https://mail.google.com/mail/?${params}`;
+  }
+  $("#feedbackForm").onsubmit = async e => {
+    e.preventDefault();
+    const msg = $("#fb-msg").value.trim(), box = $("#fbMsg"), btn = $("#fbSend");
+    if (!msg){ box.hidden = false; box.textContent = "Write a sentence or two first."; return; }
+    const kind = document.querySelector('#feedbackForm input[name="fbkind"]:checked')?.value || "Other";
+    const device = `${/Mobi|Android|iPhone/i.test(navigator.userAgent) ? "Phone" : "Computer"}, screen ${window.innerWidth}px wide`;
+    if (!CONFIG.FEEDBACK_DIRECT || !state.user){   // open a ready-to-send Gmail draft
+      window.open(feedbackGmailUrl(kind, msg, device), "_blank", "noopener");
+      $("#feedbackDlg").close(); toast("Thanks! Press Send in Gmail to deliver it.");
+      return;
+    }
+    btn.disabled = true; btn.textContent = "Sending…"; box.hidden = true;
+    try {
+      await api.sendFeedback({ kind, rating: fbRating || null, message: msg, device });
+      $("#feedbackDlg").close(); toast("Thanks! Your feedback was sent.");
+    } catch(err){
+      box.hidden = false;
+      box.innerHTML = `${esc(err.message || "Couldn't send feedback right now.")} <a href="${esc(feedbackGmailUrl(kind, msg, device))}" target="_blank" rel="noopener">Send it by email instead</a>.`;
+    }
+    btn.disabled = false; btn.textContent = "Send feedback";
+  };
+
   $("#reportsList").onclick = async e => {
     const b = e.target.closest("[data-r]"); if (!b) return;
     const id = b.closest(".rep").dataset.id;
